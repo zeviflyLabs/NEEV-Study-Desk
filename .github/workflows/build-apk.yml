@@ -17,11 +17,12 @@ jobs:
           unzip -o Neev-Civil-Study-Desk-Android.zip
 
           python3 - << 'EOF'
-          import pathlib, re
+          import pathlib
 
-          # 1. Fix libs.versions.toml (latest verified stable versions)
+          # 1. Update libs.versions.toml to latest verified stable versions
           toml = pathlib.Path("Neev/gradle/libs.versions.toml")
           t = toml.read_text()
+          t = t.replace('agp = "9.3.2"', 'agp = "9.5.3"')
           t = t.replace('hilt = "2.61.1"', 'hilt = "2.61"')
           t = t.replace('hiltNavigationCompose = "1.3.0"', 'hiltNavigationCompose = "1.2.0"')
           t = t.replace('hiltWork = "1.3.0"', 'hiltWork = "1.2.0"')
@@ -44,7 +45,7 @@ jobs:
           if db.exists():
               db.write_text(db.read_text().replace("exportSchema = true", "exportSchema = false"))
 
-          # 4. Upgrade compileSdk to 37.1 (required for Compose BOM 2026.11.01) + add OptIn flags
+          # 4. Upgrade compileSdk to 37.1 (Compose BOM 2026.11.01) + OptIn flags
           opt_ins = (
               '        freeCompilerArgs.addAll(\n'
               '            "-opt-in=kotlinx.coroutines.ExperimentalCoroutinesApi",\n'
@@ -64,7 +65,7 @@ jobs:
                   )
               b.write_text(txt)
 
-          # 5. Increase Gradle heap & disable KSP incremental snapshot bug (KSP 2.3.15 + Kotlin 2.5.0)
+          # 5. Increase Gradle heap & disable KSP incremental snapshot bug
           gp = pathlib.Path("Neev/gradle.properties")
           g = gp.read_text()
           g = g.replace("-Xmx2048m", "-Xmx4096m")
