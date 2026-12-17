@@ -2,63 +2,76 @@ name: Build NEEV Debug APK
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - uses: actions/checkout@v4
 
-      - name: Extract ZIP & Apply Latest Version + Proactive Build Fixes
+      - name: Extract ZIP & Apply Latest Version Fixes
         run: |
           unzip -o Neev-Civil-Study-Desk-Android.zip
 
-          # 1. Clean pluginManagement + Hilt resolution
-          cat << 'EOF' > Neev/settings.gradle.kts
-          pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-              resolutionStrategy {
-                  eachPlugin {
-                      if (requested.id.id == "com.google.dagger.hilt.android") {
-                          useModule("com.google.dagger:hilt-android-gradle-plugin:${requested.version}")
-                      }
-                  }
-              }
-          }
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories {
-                  google()
-                  mavenCentral()
-              }
-          }
-          rootProject.name = "Neev"
-          include(
-              ":app", ":core", ":domain", ":data", ":platform",
-              ":feature:today", ":feature:routine", ":feature:learnlog",
-              ":feature:vault", ":feature:reports", ":feature:settings"
+          python3 - << 'EOF'
+          import pathlib, re
+
+          # 1. Fix libs.versions.toml (latest verified stable versions)
+          toml = pathlib.Path("Neev/gradle/libs.versions.toml")
+          t = toml.read_text()
+          t = t.replace('hilt = "2.61.1"', 'hilt = "2.61"')
+          t = t.replace('hiltNavigationCompose = "1.3.0"', 'hiltNavigationCompose = "1.2.0"')
+          t = t.replace('hiltWork = "1.3.0"', 'hiltWork = "1.2.0"')
+          t = t.replace('splashscreen = "1.2.0"', 'splashscreen = "1.0.1"')
+          toml.write_text(t)
+
+          # 2. Hilt plugin resolutionStrategy in settings.gradle.kts
+          settings = pathlib.Path("Neev/settings.gradle.kts")
+          s = settings.read_text()
+          if "resolutionStrategy" not in s:
+              s = s.replace(
+                  "pluginManagement {\n",
+                  'pluginManagement {\n    resolutionStrategy {\n        eachPlugin {\n            if (requested.id.id == "com.google.dagger.hilt.android") {\n                useModule("com.google.dagger:hilt-android-gradle-plugin:${requested.version}")\n            }\n        }\n    }\n',
+                  1
+              )
+              settings.write_text(s)
+
+          # 3. Room exportSchema = false
+          db = pathlib.Path("Neev/data/src/main/java/com/neev/civilstudydesk/data/local/NeevDatabase.kt")
+          if db.exists():
+              db.write_text(db.read_text().replace("exportSchema = true", "exportSchema = false"))
+
+          # 4. Upgrade compileSdk to 37.1 (required for Compose BOM 2026.11.01) + add OptIn flags
+          opt_ins = (
+              '        freeCompilerArgs.addAll(\n'
+              '            "-opt-in=kotlinx.coroutines.ExperimentalCoroutinesApi",\n'
+              '            "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api"\n'
+              '        )\n'
           )
+          for b in pathlib.Path("Neev").rglob("build.gradle.kts"):
+              txt = b.read_text()
+              txt = txt.replace(
+                  "compileSdk = 37",
+                  "compileSdk {\n        version = release(37) {\n            minorApiLevel = 1\n        }\n    }"
+              )
+              if "jvmTarget.set(" in txt and "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api" not in txt:
+                  txt = txt.replace(
+                      "jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)\n",
+                      "jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)\n" + opt_ins
+                  )
+              b.write_text(txt)
+
+          # 5. Increase Gradle heap & disable KSP incremental snapshot bug (KSP 2.3.15 + Kotlin 2.5.0)
+          gp = pathlib.Path("Neev/gradle.properties")
+          g = gp.read_text()
+          g = g.replace("-Xmx2048m", "-Xmx4096m")
+          if "ksp.incremental=" not in g:
+              g += "\nksp.incremental=false\n"
+          gp.write_text(g)
           EOF
-
-          # 2. Fix only non-existent version typos while keeping all latest stable versions
-          sed -i 's/hilt = "2.61.1"/hilt = "2.61"/g' Neev/gradle/libs.versions.toml
-          sed -i 's/hiltNavigationCompose = "1.3.0"/hiltNavigationCompose = "1.2.0"/g' Neev/gradle/libs.versions.toml
-          sed -i 's/hiltWork = "1.3.0"/hiltWork = "1.2.0"/g' Neev/gradle/libs.versions.toml
-          sed -i 's/splashscreen = "1.2.0"/splashscreen = "1.0.1"/g' Neev/gradle/libs.versions.toml
-          sed -i 's/androidxTestExt = "1.3.0"/androidxTestExt = "1.2.1"/g' Neev/gradle/libs.versions.toml
-          sed -i 's/espresso = "3.7.0"/espresso = "3.6.1"/g' Neev/gradle/libs.versions.toml
-
-          # 3. Prevent Room schema export directory warning/error
-          sed -i 's/exportSchema = true/exportSchema = false/g' Neev/data/src/main/java/com/neev/civilstudydesk/data/local/NeevDatabase.kt
-
-          # 4. Prevent Kotlin @OptIn compile errors for Coroutines & Material3 across all modules
-          find Neev -name "build.gradle.kts" ! -path "Neev/build.gradle.kts" -exec sed -i 's/jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)/jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)\n        freeCompilerArgs.addAll("-opt-in=kotlinx.coroutines.ExperimentalCoroutinesApi", "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api")/g' {} +
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -66,8 +79,10 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Accept Android SDK Licenses
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Install Android 37.1 SDK & Accept Licenses
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;37.0.0"
 
       - name: Set up Gradle 9.9.4
         uses: gradle/actions/setup-gradle@v4
@@ -76,10 +91,10 @@ jobs:
 
       - name: Build Debug APK
         working-directory: Neev
-        run: gradle :app:assembleDebug --stacktrace
+        run: gradle :app:assembleDebug --console=plain --no-daemon
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: neev-civil-study-desk-debug-apk
-          path: Neev/app/build/outputs/apk/debug/*.apk
+          path: Neev/app/build/outputs/apk/debug/app-debug.apk
