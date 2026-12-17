@@ -11,8 +11,38 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Extract ZIP
-        run: unzip -o Neev-Civil-Study-Desk-Android.zip
+      - name: Extract ZIP & Configure Hilt Plugin Resolution
+        run: |
+          unzip -o Neev-Civil-Study-Desk-Android.zip
+          cat << 'EOF' > Neev/settings.gradle.kts
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+              resolutionStrategy {
+                  eachPlugin {
+                      if (requested.id.id == "com.google.dagger.hilt.android") {
+                          useModule("com.google.dagger:hilt-android-gradle-plugin:${requested.version}")
+                      }
+                  }
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "Neev"
+          include(
+              ":app", ":core", ":domain", ":data", ":platform",
+              ":feature:today", ":feature:routine", ":feature:learnlog",
+              ":feature:vault", ":feature:reports", ":feature:settings"
+          )
+          EOF
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -37,3 +67,4 @@ jobs:
         with:
           name: neev-civil-study-desk-debug-apk
           path: Neev/app/build/outputs/apk/debug/*.apk
+          
