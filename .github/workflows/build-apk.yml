@@ -20,8 +20,8 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK Licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
       - name: Set up Gradle 9.9.4
         uses: gradle/actions/setup-gradle@v4
@@ -37,4 +37,3 @@ jobs:
         with:
           name: neev-civil-study-desk-debug-apk
           path: Neev/app/build/outputs/apk/debug/*.apk
-          
