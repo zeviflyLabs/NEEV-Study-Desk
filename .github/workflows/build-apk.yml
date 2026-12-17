@@ -10,17 +10,22 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout Repository
+        uses: actions/checkout@v4
 
-      - name: Extract ZIP & Apply Latest Version Fixes
+      - name: Extract ZIP & Apply All Latest Fixes
         run: |
           unzip -o Neev-Civil-Study-Desk-Android.zip
 
           python3 - << 'EOF'
-          import pathlib
+          import pathlib, sys
+
+          root = pathlib.Path("Neev")
+          if not root.exists():
+              sys.exit("ERROR: Neev project directory not found!")
 
           # 1. Update libs.versions.toml to latest verified stable versions
-          toml = pathlib.Path("Neev/gradle/libs.versions.toml")
+          toml = root / "gradle/libs.versions.toml"
           t = toml.read_text()
           t = t.replace('agp = "9.3.2"', 'agp = "9.5.3"')
           t = t.replace('hilt = "2.61.1"', 'hilt = "2.61"')
@@ -30,7 +35,7 @@ jobs:
           toml.write_text(t)
 
           # 2. Hilt plugin resolutionStrategy in settings.gradle.kts
-          settings = pathlib.Path("Neev/settings.gradle.kts")
+          settings = root / "settings.gradle.kts"
           s = settings.read_text()
           if "resolutionStrategy" not in s:
               s = s.replace(
@@ -40,19 +45,33 @@ jobs:
               )
               settings.write_text(s)
 
-          # 3. Room exportSchema = false
-          db = pathlib.Path("Neev/data/src/main/java/com/neev/civilstudydesk/data/local/NeevDatabase.kt")
+          # 3. Official Hilt 2.61 + Kotlin 2.5.0 fix (google/dagger#5415)
+          # Covers BOTH KSP and hiltJavaCompileDebug (javac) classpaths
+          root_gradle = root / "build.gradle.kts"
+          rg = root_gradle.read_text()
+          if "kotlin-metadata-jvm:2.5.0" not in rg:
+              rg += (
+                  '\n\nsubprojects {\n'
+                  '    configurations.configureEach {\n'
+                  '        resolutionStrategy.force("org.jetbrains.kotlin:kotlin-metadata-jvm:2.5.0")\n'
+                  '    }\n'
+                  '}\n'
+              )
+              root_gradle.write_text(rg)
+
+          # 4. Room exportSchema = false
+          db = root / "data/src/main/java/com/neev/civilstudydesk/data/local/NeevDatabase.kt"
           if db.exists():
               db.write_text(db.read_text().replace("exportSchema = true", "exportSchema = false"))
 
-          # 4. Upgrade compileSdk to 37.1 (Compose BOM 2026.11.01) + OptIn flags
+          # 5. Upgrade compileSdk to 37.1 (Compose BOM 2026.11.01) + OptIn flags
           opt_ins = (
               '        freeCompilerArgs.addAll(\n'
               '            "-opt-in=kotlinx.coroutines.ExperimentalCoroutinesApi",\n'
               '            "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api"\n'
               '        )\n'
           )
-          for b in pathlib.Path("Neev").rglob("build.gradle.kts"):
+          for b in root.rglob("build.gradle.kts"):
               txt = b.read_text()
               txt = txt.replace(
                   "compileSdk = 37",
@@ -65,13 +84,15 @@ jobs:
                   )
               b.write_text(txt)
 
-          # 5. Increase Gradle heap & disable KSP incremental snapshot bug
-          gp = pathlib.Path("Neev/gradle.properties")
+          # 6. Increase Gradle heap & disable KSP incremental snapshot bug
+          gp = root / "gradle.properties"
           g = gp.read_text()
           g = g.replace("-Xmx2048m", "-Xmx4096m")
           if "ksp.incremental=" not in g:
               g += "\nksp.incremental=false\n"
           gp.write_text(g)
+
+          print("All patches applied successfully.")
           EOF
 
       - name: Set up JDK 21
@@ -83,19 +104,38 @@ jobs:
       - name: Install Android 37.1 SDK & Accept Licenses
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;37.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37.1" \
+            "build-tools;37.0.0"
 
       - name: Set up Gradle 9.9.4
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 9.9.4
 
+      - name: Verify Project Configuration
+        working-directory: Neev
+        run: gradle --version
+
       - name: Build Debug APK
         working-directory: Neev
-        run: gradle :app:assembleDebug --console=plain --no-daemon
+        run: |
+          set +e
+          gradle :app:assembleDebug --console=plain --no-daemon > ../build.log 2>&1
+          STATUS=$?
+          tail -n 120 ../build.log
+          if [ $STATUS -ne 0 ]; then
+            echo "### Exact Error Summary" >> "$GITHUB_STEP_SUMMARY"
+            echo '```text' >> "$GITHUB_STEP_SUMMARY"
+            grep -nE "FAILURE:|What went wrong:|Caused by:|> |e: |error:|Exception" ../build.log | head -n 60 >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            exit $STATUS
+          fi
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: neev-civil-study-desk-debug-apk
           path: Neev/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          
