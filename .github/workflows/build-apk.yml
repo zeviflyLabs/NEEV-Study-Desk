@@ -15,7 +15,7 @@ jobs:
 
       - name: Extract ZIP & Apply All Latest Fixes
         run: |
-          unzip -o Neev-Civil-Study-Desk-Android.zip
+          unzip -o "*.zip"
 
           python3 - << 'EOF'
           import pathlib, sys
